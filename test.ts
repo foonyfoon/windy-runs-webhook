@@ -398,3 +398,26 @@ test("elevation profile follows recorded wind and manual overrides across the la
   assert.equal(profileColour(measured, north), palette.Headwind);
   assert.equal(profileColour(measured, from(0, 0)), palette.Calm);
 });
+
+import { sections, segments, weatherKind } from "./replay/weather.ts";
+test("weather overlays use nearest readings and merge adjacent icons", () => {
+  const rows = sections(
+    [61, 65, 45, 75, 95, 0].map((code, i) => ({ code, t: i * 900 })),
+    100,
+    4500,
+    15,
+  );
+  assert.deepEqual(
+    segments(rows).map((s) => [s.start, s.end, s.kind]),
+    [
+      [0, 1250, "Rain"],
+      [1250, 2150, "Fog"],
+      [2150, 3050, "Snow"],
+      [3050, 3950, "Thunderstorm"],
+      [3950, 4500, null],
+    ],
+  );
+  assert.ok(rows[0].level < rows[1].level);
+  assert.equal(weatherKind(null), null);
+  assert.equal(weatherKind(3), null);
+});

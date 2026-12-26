@@ -29,3 +29,7 @@ Use Older and Newer to browse ten runs and hikes at a time. The dashboard caches
 ## Elevation and terrain
 
 The live profile uses Strava altitude in metres against elapsed time, with missing segments left blank. The oval uses a simulated elevation trace. Enable Terrain map to request zoom 13 Mapzen Terrarium tiles from AWS through the server. Tile IDs reveal the approximate area. The map shades slopes and shows spot elevations and 25 m contours with labelled 100 m index lines and optional 5 m detail derived from terrain estimates, independent of the activity's altitude. The synthetic demo uses Greenwich Park as an example area. The default abstract grid is decorative. See https://registry.opendata.aws/terrain-tiles/ for data sources and attribution.
+
+## Weather effects
+
+Turn on Weather effects to animate the nearest midpoint weather estimate. The strip groups adjacent rain, fog, snow and thunderstorm intervals above the elevation profile. Tap a symbol to jump to that interval. Other codes and missing data have no effect. Use the menu to simulate one of those effects or a heat wave across the replay. Heat waves are manual only. The oval cycles through all five simulated effects.

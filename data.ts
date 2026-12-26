@@ -189,6 +189,7 @@ export async function weather(lat: number, lon: number, times: number[]) {
             : [
                 {
                   t,
+                  code: series.weather_code?.[i],
                   label: condition(
                     series.weather_code?.[i],
                     series.is_day?.[i],

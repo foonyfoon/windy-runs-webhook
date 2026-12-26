@@ -1,3 +1,4 @@
+import { weatherLayer } from "./effects.ts";
 import { profile } from "./profile.ts";
 import { oval, pose, type Fix } from "./route.ts";
 import { from, bearing, windAt, palette, exposure } from "./wind.ts";
@@ -84,6 +85,7 @@ async function main() {
     drift.x = drift.y = 0;
     dirty = true;
   }
+  const effects = weatherLayer(total, !data, reset, () => (dirty = true));
   el("restart").onclick = () => {
     reset(0);
     playing = true;
@@ -133,7 +135,8 @@ async function main() {
       display("dirOut", compass(+dir.value));
       drift.x += (v.x * dt) / 3.6;
       drift.y += (v.y * dt) / 3.6;
-      const { head, right, apparent } = windAt(v, p.h, p.speed);
+      const { head, right, apparent, air } = windAt(v, p.h, p.speed);
+      effects(t, playing ? elapsed : 0, air);
       draw(p, v, drift, t, tint(head, right));
       display("ahead", head < -0.05 ? "TAILWIND" : "HEADWIND");
       display(

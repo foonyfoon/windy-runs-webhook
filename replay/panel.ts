@@ -1,18 +1,34 @@
+import { icons, type Section, type Effect } from "./weather.ts";
 import type { Fix } from "./route.ts";
-export function panel(route?: Fix[], anchor?: { lat: number; lon: number }) {
+export function panel(
+  route?: Fix[],
+  anchor?: { lat: number; lon: number },
+  forecast: Section[] = [],
+) {
   if (route && route.length < 2)
     return "<p>Replay requires at least two GPS timestamps.</p>";
+  const kinds = Object.keys(icons) as Effect[];
+  if (!route)
+    forecast = kinds.map((kind, i) => ({
+      kind,
+      start: 24 * i,
+      end: 24 * (i + 1),
+      level: 0.85,
+    }));
   const auto = route?.some((p) => p.w);
   return `<div id="replay"><template id="track">${JSON.stringify(route ?? null).replaceAll("<", "\\u003c")}</template>
- <div id="map"><div class="runner"></div><canvas width="220" height="220" id="overview" aria-label="North-up route overview"></canvas>
+ <template id="forecast">${JSON.stringify(forecast)}</template><div id="map"><canvas id="effects" hidden aria-hidden="true"></canvas><div class="runner"></div><canvas width="220" height="220" id="overview" aria-label="North-up route overview"></canvas>
  <div class="hud"><small id="ahead">Loading map…</small><b id="head"></b><small id="side"></small><b id="cross"></b></div>
  <div id="scale">25 m</div><div class="mapfoot"><span id="distance"></span><span id="heading"></span></div></div>
  <div class="deck">
  <div class="elev"><span>${route ? "Strava elevation" : "Simulated elevation"} <strong id="altitude"></strong></span><span id="terrainStatus">Abstract grid</span></div>
+ <div id="weatherStrip" hidden></div>
  <canvas width="704" height="112" id="profile" aria-label="Elevation in metres over elapsed time"></canvas>
  <div class="scrub"><span id="now">00:00</span><input id="seek" aria-label="Replay time" type="range" min="0" value="0" step=".1"><span id="end"></span></div>
  <div class="buttons"><button id="restart" aria-label="Restart">↺</button><button id="play">Pause</button><select id="rate" aria-label="Playback speed">${[0.5, 1, 2, 5, 10, 20, 40].map((n) => `<option value="${n}" ${n === (route ? 10 : 2) ? "selected" : ""}>${n}×</option>`).join("")}</select></div>
  <div id="air"></div>
+ <div class="wx"><label><input type="checkbox" id="showWeather"> Weather effects</label><select id="effectMode" aria-label="Weather effect" disabled><option value="auto">${route ? "Automatic" : "Demo cycle"}</option>${kinds.map((k) => `<option value="${k}">${icons[k]} ${k}</option>`).join("")}</select></div>
+ <p id="weatherNow"></p>
  <details><summary>Terrain map</summary>
  <label><input type="checkbox" id="terrain" data-lat="${anchor?.lat ?? 51.477}" data-lon="${anchor?.lon ?? 0.001}"> Show hillshade and spot heights</label>
  <p>${route ? "Loads tiles for the area in view." : "Example location in Greenwich Park. The oval and its elevation are simulated."} Map heights can differ from the profile. Terrain requests send tile IDs to AWS via the server. Terrain tiles via <a href="https://registry.opendata.aws/terrain-tiles/">Mapzen / AWS Open Data</a>.</p></details><details><summary>Wind settings</summary>

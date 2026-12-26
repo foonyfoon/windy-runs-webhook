@@ -1,3 +1,4 @@
+import { sections } from "./replay/weather.ts";
 import { localRoute } from "./replay/route.ts";
 import { panel } from "./replay/panel.ts";
 import { comparisonPanel } from "./route-weather.ts";
@@ -229,7 +230,16 @@ export const server = createServer(async (req, res) => {
         wind,
         points.length,
         points,
-        panel(localRoute(points, wind?.samples ?? []), points[0]) + extra,
+        panel(
+          localRoute(points, wind?.samples ?? []),
+          points[0],
+          sections(
+            wind?.readings ?? [],
+            points[0].t,
+            points.at(-1)!.t - points[0].t,
+            wind?.minutes ?? 60,
+          ),
+        ) + extra,
         runPage,
       ),
     );
