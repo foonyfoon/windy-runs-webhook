@@ -102,15 +102,18 @@ test("private OAuth, run selection, wind and logout", async (t) => {
         },
       });
     return Response.json(
-      Array.from({ length: 12 }, (_, id) => ({
-        id,
-        type: "Run",
-        name: "<run>",
-        start_date_local: "1970-01-01",
-        start_date: "1970-01-01T00:00:00Z",
-        distance: 1000,
-        moving_time: 300,
-      })),
+      new URL(url).searchParams.get("page") === "1"
+        ? Array.from({ length: 12 }, (_, id) => ({
+            id,
+            type: id === 11 ? "Hike" : "Run",
+            sport_type: id === 11 ? "Hike" : "Run",
+            name: "<run>",
+            start_date_local: "1970-01-01",
+            start_date: "1970-01-01T00:00:00Z",
+            distance: 1000,
+            moving_time: 300,
+          }))
+        : [],
     );
   });
   const ok = await call(callback, cookie(start));
@@ -124,6 +127,19 @@ test("private OAuth, run selection, wind and logout", async (t) => {
   assert.match(report, /2 of 2 timestamps/);
   assert.match(report, /15.0/);
   assert.match(seen.at(-1)!, /latitude=51.12&/);
+  assert.ok(html.includes('href="/?page=2"'));
+  const older = await (await call("/?page=2", session)).text();
+  assert.match(older, /· HIKE/);
+  assert.match(older, /· RUN/);
+  assert.equal(older.match(/&lt;run&gt;/g)?.length, 2);
+  assert.ok(older.includes('href="/?page=1"'));
+  assert.ok(!older.includes('rel="next"'));
+  const detail = await (await call("/runs/11", session)).text();
+  assert.match(detail, /id="replay"/);
+  assert.ok(detail.includes('href="/?page=2"'));
+  assert.equal((await call("/?page=999999", session)).status, 303);
+  assert.equal(await (await call("/", session)).text(), html);
+  assert.equal(seen.filter((u) => u.includes("/athlete/activities")).length, 2);
   await call("/logout", session, "end=1");
   assert.match(await (await call("/", session)).text(), /Check private access/);
 });
@@ -268,4 +284,117 @@ test("wind tint follows the dominant geographic component through both sides and
   assert.equal(exposure(1, -7).color, palette.Crosswind);
   assert.notEqual(exposure(4, 4).color, palette.Crosswind);
   assert.notEqual(exposure(4, 4).color, palette.Headwind);
+});
+
+import { RunHistory } from "./data.ts";
+test("mixed sports, duplicate IDs, concurrent requests and exact last page", async (t) => {
+  const history = new RunHistory();
+  const batches = [
+    Array.from({ length: 10 }, (_, id) => ({ id, type: "Run" })),
+    [
+      { id: 10, type: "Ride" },
+      { id: 9, type: "Run" },
+    ],
+    Array.from({ length: 10 }, (_, id) => ({
+      id: id + 11,
+      sport_type: "TrailRun",
+    })),
+    [],
+  ];
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(batches.shift()),
+  );
+  const [a, b] = await Promise.all([
+    history.page("mock", 1),
+    history.page("mock", 1),
+  ]);
+  assert.deepEqual(a, b);
+  assert.equal(a?.older, true);
+  const last = await history.page("mock", 2);
+  assert.equal(last?.items[0].id, 11);
+  assert.equal(last?.items.length, 10);
+  assert.equal(last?.older, false);
+  assert.equal(mock.mock.callCount(), 4);
+});
+
+test("hikes are recognised in both Strava type fields", async (t) => {
+  const batches = [
+    [
+      { id: 1, type: "Hike" },
+      { id: 2, sport_type: "Hike" },
+      { id: 3, type: "Walk" },
+      { id: 4, type: "Ride" },
+    ],
+    [],
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(batches.shift()),
+  );
+  const result = await new RunHistory().page("mock", 1);
+  assert.deepEqual(
+    result?.items.map((a) => a.id),
+    [1, 2],
+  );
+});
+
+import { tileOrigin, height } from "./replay/vectors.ts";
+test("Strava altitude stays in metres, preserves flats and gaps", () => {
+  const route = localRoute(
+    [0, 0, 12, undefined, -3].map((alt, i) => ({
+      alt,
+      t: i * 10,
+      lat: 51,
+      lon: i / 10000,
+    })),
+    [],
+  );
+  assert.equal(pose(route, 5).alt, 0);
+  assert.equal(pose(route, 15).alt, 6);
+  assert.equal(pose(route, 20).alt, 12);
+  assert.equal(pose(route, 25).alt, undefined);
+  assert.equal(pose(route, 40).alt, -3);
+});
+test("terrain decodes fractional metres and locates grid in Web Mercator", () => {
+  assert.equal(height(128, 42, 128), 42.5);
+  assert.equal(height(127, 255, 0), -1);
+  const origin = tileOrigin(0, 0);
+  assert.equal(origin.x, 4096);
+  assert.equal(origin.y, 4096);
+  assert.ok(tileOrigin(51, 0).y < origin.y);
+});
+
+import { contourStep, indexInterval, levels } from "./replay/contours.ts";
+test("every fourth 25 m contour is a labelled 100 m index", () => {
+  const heights = levels(0, 200, contourStep);
+  assert.deepEqual(heights, [25, 50, 75, 100, 125, 150, 175, 200]);
+  assert.deepEqual(
+    heights.filter((z) => z % indexInterval === 0),
+    [100, 200],
+  );
+  assert.deepEqual(levels(-101, 0, 25), [-100, -75, -50, -25, 0]);
+  assert.deepEqual(levels(99, 100, 25), [100]);
+  assert.deepEqual(levels(100, 100, 25), []);
+  assert.deepEqual(levels(40, 51, 5), [45, 50]);
+});
+
+import { profileColour } from "./replay/profile.ts";
+test("elevation profile follows recorded wind and manual overrides across the lap", () => {
+  const lap = oval();
+  const north = from(12, 0);
+  assert.deepEqual(
+    [0, 30, 60, 90, 120].map((t) => profileColour(pose(lap, t, true), north)),
+    [
+      palette.Headwind,
+      palette.Crosswind,
+      palette.Tailwind,
+      palette.Crosswind,
+      palette.Headwind,
+    ],
+  );
+  const p = pose(lap, 0, true);
+  assert.equal(profileColour(p), palette.Calm);
+  const measured = { ...p, w: from(12, 180) };
+  assert.equal(profileColour(measured), palette.Tailwind);
+  assert.equal(profileColour(measured, north), palette.Headwind);
+  assert.equal(profileColour(measured, from(0, 0)), palette.Calm);
 });

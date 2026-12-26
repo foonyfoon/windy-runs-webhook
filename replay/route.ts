@@ -1,8 +1,21 @@
 import { length, minus, blend, mix, type V } from "./vectors.ts";
-export type Fix = V & { t: number; d: number; speed: number; w: V | null };
+export type Fix = V & {
+  alt?: number;
+  t: number;
+  d: number;
+  speed: number;
+  w: V | null;
+};
 export function localRoute(
-  points: { lat: number; lon: number; t: number; d?: number; v?: number }[],
-  winds: (V & { t: number })[],
+  points: {
+    lat: number;
+    lon: number;
+    alt?: number;
+    t: number;
+    d?: number;
+    v?: number;
+  }[],
+  winds: (V & { alt?: number; t: number })[],
 ): Fix[] {
   const byTime = new Map(winds.map(({ x, y, t }) => [t, { x, y }]));
   const start = points[0],
@@ -21,6 +34,7 @@ export function localRoute(
       p.d != null && start.d != null ? p.d - start.d : (prev?.d ?? 0) + step;
     result.push({
       ...q,
+      alt: Number.isFinite(p.alt) ? p.alt : undefined,
       t,
       d,
       speed: 3.6 * (p.v ?? (prev ? step / (t - prev.t) : 0)),
@@ -48,7 +62,15 @@ export function oval() {
       x = r * Math.cos((d - 50) / r);
       y = 50 + r * Math.sin((d - 50) / r);
     }
-    return { x, y, t, d, speed: 12, w: null };
+    return {
+      x,
+      y,
+      t,
+      d,
+      alt: 30 + 4 * Math.sin((d * Math.PI) / 200),
+      speed: 12,
+      w: null,
+    };
   });
 }
 function fixAt(route: Fix[], t: number) {
@@ -64,6 +86,14 @@ function fixAt(route: Fix[], t: number) {
     f = Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
   return {
     ...blend(a, b, f),
+    alt:
+      f === 0
+        ? a.alt
+        : f === 1
+          ? b.alt
+          : a.alt != null && b.alt != null
+            ? mix(a.alt, b.alt, f)
+            : undefined,
     speed: mix(a.speed, b.speed, f),
     d: mix(a.d, b.d, f),
     w: f === 0 ? a.w : f === 1 ? b.w : a.w && b.w ? blend(a.w, b.w, f) : null,

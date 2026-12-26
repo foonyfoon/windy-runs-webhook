@@ -1,4 +1,4 @@
-import type { Run, weather } from "./data.ts";
+import { isHike, type Run, type weather } from "./data.ts";
 const escape = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const clock = (n: number) =>
@@ -18,24 +18,37 @@ export function home(configured: boolean, checked: boolean, enabled: boolean) {
 <path d="M110 126 L128 94 161 88 186 53 209 61 233 34 284 48 301 72 260 90 227 84 193 122 144 117Z" stroke="#ff733e" stroke-width="4" stroke-linejoin="round"/>
 <circle cx="193" cy="122" r="16" fill="#ff733e" opacity=".3"/><circle cx="193" cy="122" r="7" fill="#ff733e" stroke="white" stroke-width="3"/></svg></section>
 <a href="/replay" class="run">▶ Play the oval wind replay</a><small>STRAVA &nbsp; / &nbsp; OPEN-METEO</small>
-<h1>Wind on your run</h1><p>Choose a recent run to see how wind speed and direction changed along the way.</p>
+<h1>Wind on your route</h1><p>Choose a run or hike to see how wind speed and direction changed along the way.</p>
 ${
-  !enabled ? `<p>Strava is optional. See README.md to connect your own account.</p>` : checked
-    ? `<small>✓ PRIVATE SESSION READY</small><form action="/connect" method="post">${configured ? "" : `<label>Strava Client Secret <input type="password" name="secret" autocomplete="off" required maxlength="128" placeholder="Paste your app secret"></label><p>Used once to connect. Held in server memory for up to 10 minutes.</p>`}
+  !enabled
+    ? `<p>Strava is optional. See README.md to connect your own account.</p>`
+    : checked
+      ? `<small>✓ PRIVATE SESSION READY</small><form action="/connect" method="post">${configured ? "" : `<label>Strava Client Secret <input type="password" name="secret" autocomplete="off" required maxlength="128" placeholder="Paste your app secret"></label><p>Used once to connect. Held in server memory for up to 10 minutes.</p>`}
 <button>Connect with Strava &nbsp; ↗</button><p>Read-only access, including private activities.</p></form>`
-    : `<form action="/check" method="post"><button>Check private access</button><p>Test this browser’s session before entering your Strava Client Secret.</p></form>`
+      : `<form action="/check" method="post"><button>Check private access</button><p>Test this browser’s session before entering your Strava Client Secret.</p></form>`
 }
 <a class="sample" href="/sample">Try a London wind sample →</a><a class="sample" href="/sample/route">Try the 4 km weather comparison →</a>`;
 }
-export function list(items: Run[]) {
+export function list(items: Run[], page: number, older: boolean) {
+  const pager =
+    page > 1 || older
+      ? `<nav class="pages" aria-label="Runs &amp; hikes">
+ ${page > 1 ? `<a href="/?page=${page - 1}" rel="prev">← Newer</a>` : "<span></span>"}
+ <span>Page ${page}</span>
+ ${older ? `<a href="/?page=${page + 1}" rel="next">Older →</a>` : "<span>Oldest</span>"}
+ </nav>`
+      : "";
+
   return (
-    `<small>● STRAVA CONNECTED</small><h1>Recent runs</h1><a href="/replay">▶ Play oval demo</a><p>Select a run to send its approximate midpoint and dates to Open-Meteo.</p>` +
+    `<small>● STRAVA CONNECTED</small><h1>Runs &amp; hikes</h1><a href="/replay">▶ Play oval demo</a><p>Select a run or hike to send its approximate midpoint and dates to Open-Meteo.</p>` +
+    pager +
     (items
       .map(
         (a) =>
-          `<a class="run" href="/runs/${a.id}"><small>${escape(a.start_date_local.slice(0, 10))}</small><h2>${escape(a.name)} ›</h2>${(a.distance / 1000).toFixed(2)} km · ${clock(a.moving_time)} moving · ${a.distance ? clock(Math.round((a.moving_time * 1000) / a.distance)).replace(/^00:/, "") + " /km" : "—"}</a>`,
+          `<a class="run" href="/runs/${a.id}"><small>${escape(a.start_date_local.slice(0, 10))} · ${isHike(a) ? "HIKE" : "RUN"}</small><h2>${escape(a.name)} ›</h2>${(a.distance / 1000).toFixed(2)} km · ${clock(a.moving_time)} moving · ${a.distance ? clock(Math.round((a.moving_time * 1000) / a.distance)).replace(/^00:/, "") + " /km" : "—"}</a>`,
       )
-      .join("") || "<p>No runs found.</p>") +
+      .join("") || "<p>No runs or hikes found.</p>") +
+    pager +
     '<form method="post" action="/logout"><button>End session</button></form>'
   );
 }
@@ -45,8 +58,9 @@ export function report(
   count: number,
   points?: { alt?: number; v?: number }[],
   extra = "",
+  runPage?: number,
 ) {
-  let html = `<a href="/">← Dashboard</a><h1>${escape(title)}</h1>`;
+  let html = `<a href="${runPage ? `/?page=${runPage}` : "/"}">← ${runPage ? `History · page ${runPage}` : "Dashboard"}</a><h1>${escape(title)}</h1>`;
   if (points)
     html += `<p>${count} GPS points · ${points.filter((p) => Number.isFinite(p.alt)).length} elevation samples · ${points.filter((p) => Number.isFinite(p.v)).length} speed samples</p>`;
   html += extra;

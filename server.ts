@@ -4,12 +4,14 @@ import { comparisonPanel } from "./route-weather.ts";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { runs, analyse, Failure, request, weather, type Run } from "./data.ts";
+import { RunHistory, analyse, Failure, request, weather } from "./data.ts";
 import { page, home, list, report } from "./view.ts";
 
 const cloud = process.argv.includes("--cloud");
 const port = Number(process.env.PORT || 3000);
-export const origin = cloud ? process.env.PUBLIC_ORIGIN?.replace(/\/$/, "") || "" : "http://localhost:" + port;
+export const origin = cloud
+  ? process.env.PUBLIC_ORIGIN?.replace(/\/$/, "") || ""
+  : "http://localhost:" + port;
 const id = process.env.STRAVA_CLIENT_ID || "";
 const enabled = /^\d+$/.test(id) && (!cloud || origin.startsWith("https://"));
 const random = () => randomBytes(32).toString("hex");
@@ -18,7 +20,7 @@ type Session = {
   state?: string;
   secret?: string;
   token?: string;
-  activities?: Run[];
+  activities?: RunHistory;
 };
 const sessions = new Map<string, Session>();
 setInterval(() => {
@@ -32,7 +34,7 @@ export const server = createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'self' https://www.strava.com https://strava.com",
+    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'self' https://www.strava.com https://strava.com",
   );
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const show = (html: string) => res.end(page(html));
@@ -51,7 +53,32 @@ export const server = createServer(async (req, res) => {
   const session = sessions.get(sid);
   const s = session && session.until > Date.now() ? session : undefined;
   try {
-    const { pathname: path, searchParams: q } = new URL(req.url!, origin || "http://localhost");
+    const { pathname: path, searchParams: q } = new URL(
+      req.url!,
+      origin || "http://localhost",
+    );
+    const tile = /^\/terrain\/(\d{1,4})\/(\d{1,4})\.png$/.exec(path);
+    if (tile && req.method === "GET") {
+      if (+tile[1] >= 8192 || +tile[2] >= 8192)
+        return void res.writeHead(404).end();
+      const image = await fetch(
+        "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/13/" +
+          tile[1] +
+          "/" +
+          tile[2] +
+          ".png",
+        { signal: AbortSignal.timeout(10000), redirect: "error" },
+      );
+      if (
+        !image.ok ||
+        !image.headers.get("content-type")?.startsWith("image/png")
+      )
+        return void res.writeHead(502).end();
+      const bytes = Buffer.from(await image.arrayBuffer());
+      res.setHeader("Content-Type", "image/png");
+      res.setHeader("Cache-Control", "private, max-age=1800");
+      return void res.end(bytes);
+    }
     if (path === "/replay.js") {
       res.setHeader("Content-Type", "application/javascript");
       return void res.end(
@@ -67,7 +94,8 @@ export const server = createServer(async (req, res) => {
       return void res.end(css);
     }
     if (req.method === "POST") {
-      if (!enabled) throw new Failure("Set up your own Strava application first.");
+      if (!enabled)
+        throw new Failure("Set up your own Strava application first.");
       if (req.headers.origin !== origin)
         throw new Failure("Please start from the dashboard.");
       if (path === "/check") {
@@ -177,14 +205,20 @@ export const server = createServer(async (req, res) => {
         throw new Failure(
           "Session cookies unavailable. Open the dashboard directly in Safari and sign in with the account that owns the preview.",
         );
-      return void show(home(!!process.env.STRAVA_CLIENT_SECRET, checked, enabled));
+      return void show(
+        home(!!process.env.STRAVA_CLIENT_SECRET, checked, enabled),
+      );
     }
+    const history = (s.activities ??= new RunHistory());
     if (path === "/") {
-      s.activities ??= await runs(s.token);
-      return void show(list(s.activities));
+      const page = Number(q.get("page") ?? 1);
+      const result = await history.page(s.token, page);
+      if (!result) return void redirect("/");
+      return void show(list(result.items, page, result.older));
     }
-    const run = s.activities?.find((a) => path === "/runs/" + a.id);
-    if (!run) throw new Failure("Select a run from the dashboard.");
+    const selection = history.find(path);
+    if (!selection) throw new Failure("Select a run or hike from the dashboard.");
+    const { run, page: runPage } = selection;
     const { points, wind } = await analyse(run, s.token);
     const extra = q.has("compare")
       ? await comparisonPanel(points)
@@ -195,7 +229,8 @@ export const server = createServer(async (req, res) => {
         wind,
         points.length,
         points,
-        panel(localRoute(points, wind?.samples ?? [])) + extra,
+        panel(localRoute(points, wind?.samples ?? []), points[0]) + extra,
+        runPage,
       ),
     );
   } catch (error) {

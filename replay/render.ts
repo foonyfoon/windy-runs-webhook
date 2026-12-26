@@ -1,4 +1,5 @@
 import "pixi.js/unsafe-eval";
+import { mountTerrain } from "./terrain.ts";
 import { Application, Graphics, Sprite, Texture, Container } from "pixi.js";
 import { length, screen, type V } from "./vectors.ts";
 import { type Fix, type pose } from "./route.ts";
@@ -89,7 +90,12 @@ function overview(canvas: HTMLCanvasElement, route: Fix[]) {
     c.restore();
   };
 }
-export async function renderer(host: HTMLElement, route: Fix[], demo: boolean) {
+export async function renderer(
+  host: HTMLElement,
+  route: Fix[],
+  demo: boolean,
+  invalidate: () => void,
+) {
   const app = new Application();
   await app.init({
     preference: "webgl",
@@ -112,8 +118,10 @@ export async function renderer(host: HTMLElement, route: Fix[], demo: boolean) {
     return s;
   });
   const world = app.stage.addChild(new Container());
-  const track = world.addChild(new Graphics());
   const scale = demo ? 3.5 : 1.8;
+  const relief = mountTerrain(world, host, scale, invalidate);
+  const track = world.addChild(new Graphics());
+  document.getElementById("scale")!.style.width = 25 * scale + "px";
   for (const [width, color, alpha] of [
     [18, 0xff703c, 0.11],
     [9, 0x081621, 1],
@@ -164,6 +172,7 @@ export async function renderer(host: HTMLElement, route: Fix[], demo: boolean) {
       height = host.clientHeight;
       app.renderer.resize(width, height);
     }
+    ground.visible = !relief(p, width, height);
     const angle = -Math.atan2(p.h.x, p.h.y);
     const px = p.x * scale,
       py = -p.y * scale;

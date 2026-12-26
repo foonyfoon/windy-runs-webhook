@@ -16,6 +16,9 @@ type Series = {
   wind_speed_10m: number[];
   wind_direction_10m: number[];
 };
+export function isHike(activity: Pick<Run, "type" | "sport_type">) {
+  return activity.sport_type === "Hike" || activity.type === "Hike";
+}
 export class Failure extends Error {}
 export async function request(url: string, init: RequestInit = {}) {
   const response = await fetch(url, {
@@ -33,24 +36,81 @@ export async function request(url: string, init: RequestInit = {}) {
     );
   return response.json();
 }
-export async function runs(token: string) {
-  const list: Run[] = [];
-  for (let page = 1; list.length < 10; page++) {
+const PAGE_SIZE = 10;
+export class RunHistory {
+  private items: Run[] = [];
+  private seen = new Set<number>();
+  private next = 1;
+  private exhausted = false;
+  private pending?: Promise<void>;
+  private async load(token: string) {
     const batch: Run[] = await request(
       "https://www.strava.com/api/v3/athlete/activities?per_page=100&page=" +
-        page,
+        this.next,
       { headers: { Authorization: "Bearer " + token } },
     );
-    list.push(
-      ...batch.filter(
-        (a) =>
-          a.type === "Run" ||
-          ["Run", "TrailRun", "VirtualRun"].includes(a.sport_type),
-      ),
-    );
-    if (!batch.length) break;
+    this.next++;
+    this.exhausted = batch.length === 0;
+    for (const {
+      id,
+      name,
+      start_date,
+      start_date_local,
+      distance,
+      moving_time,
+      type,
+      sport_type,
+    } of batch) {
+      if (
+        this.seen.has(id) ||
+        !(
+          isHike({ type, sport_type }) ||
+          type === "Run" ||
+          ["Run", "TrailRun", "VirtualRun"].includes(sport_type)
+        )
+      )
+        continue;
+      this.seen.add(id);
+      this.items.push({
+        id,
+        name,
+        start_date,
+        start_date_local,
+        distance,
+        moving_time,
+        type,
+        sport_type,
+      });
+    }
   }
-  return list.slice(0, 10);
+  async page(token: string, page: number) {
+    // Only follow pages reachable from this session. A forged page number
+    // must never trigger a scan of the entire account.
+    const start = (page - 1) * PAGE_SIZE;
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      (page > 1 && start >= this.items.length)
+    )
+      return null;
+    const end = start + PAGE_SIZE;
+    // Look ahead one run, since a Strava page can also contain other sports.
+    while (!this.exhausted && this.items.length <= end) {
+      this.pending ??= this.load(token).finally(() => {
+        this.pending = undefined;
+      });
+      await this.pending;
+    }
+    return {
+      items: this.items.slice(start, end),
+      older: this.items.length > end,
+    };
+  }
+  find(path: string) {
+    const i = this.items.findIndex((a) => path === "/runs/" + a.id);
+    if (i >= 0)
+      return { run: this.items[i], page: 1 + Math.floor(i / PAGE_SIZE) };
+  }
 }
 export function match(series: Series, t: number, step: number) {
   const i = Math.floor((t - series.time[0]) / step);
@@ -182,7 +242,7 @@ export async function analyse(run: Run, token: string) {
   });
   if (!points.length)
     throw new Failure(
-      "No timestamped GPS points available. Try an outdoor run.",
+      "No timestamped GPS points available. Try an outdoor run or hike.",
     );
   const mid = points[Math.floor(points.length / 2)];
   return {

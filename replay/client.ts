@@ -1,3 +1,4 @@
+import { profile } from "./profile.ts";
 import { oval, pose, type Fix } from "./route.ts";
 import { from, bearing, windAt, palette, exposure } from "./wind.ts";
 import { length } from "./vectors.ts";
@@ -62,7 +63,11 @@ async function main() {
   ) as Fix[] | null;
   const route = data ?? oval(),
     total = route.at(-1)!.t;
-  const draw = await renderer(el("map"), route, !data);
+  let dirty = true;
+  const chart = profile(route, !data);
+  const draw = await renderer(el("map"), route, !data, () => {
+    dirty = true;
+  });
   const tint = windLegend();
   const seek = input("seek"),
     speed = input("speed"),
@@ -72,8 +77,7 @@ async function main() {
   display("end", time(total));
   let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   let t = 0,
-    prev = performance.now(),
-    dirty = true;
+    prev = performance.now();
   const drift = { x: 0, y: 0 };
   function reset(value: number) {
     t = value;
@@ -114,8 +118,10 @@ async function main() {
         else playing = false;
       }
       const p = pose(route, t, !data);
+      display("altitude", p.alt == null ? "—" : Math.round(p.alt) + " m");
       const met = auto?.checked;
       const w = met ? p.w : from(+speed.value, +dir.value);
+      chart(t, p.alt, met ? undefined : w!);
       const v = w ?? { x: 0, y: 0 };
       const deg = bearing({ x: -v.x, y: -v.y });
       if (met && w) {

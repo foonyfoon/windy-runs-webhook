@@ -21,3 +21,11 @@ The app requests read and activity:read_all. Selecting a run sends its midpoint 
 Run npm ci and npm run dev on Node 24. Open http://localhost:3000/replay for the 400 m demo. Select a connected run to play its GPS track at 10×. npm run build type-checks and bundles the PixiJS client. npm test runs the vector, route and service tests.
 
 The canvas uses a decorative grid. North is up in the overview. For the main map, the heading comes from positions two seconds either side of the current time, expanding the window during stops. GPS uses a local east/north projection. The private activity page includes local offsets and time-relative wind samples for playback in your browser. No external map service receives the track. Weather follows the original midpoint series. If readings are missing, use manual wind settings. Directions in the settings specify where air comes from. Streaks move with geographic wind in world coordinates. The moving camera changes their apparent motion. Arrows always indicate the geographic flow relative to heading.
+
+## Run and hike history
+
+Use Older and Newer to browse ten runs and hikes at a time. The dashboard caches summaries during the session. Return from a replay to the same page. A new session starts with the latest runs. Older runs may lack weather or GPS coverage.
+
+## Elevation and terrain
+
+The live profile uses Strava altitude in metres against elapsed time, with missing segments left blank. The oval uses a simulated elevation trace. Enable Terrain map to request zoom 13 Mapzen Terrarium tiles from AWS through the server. Tile IDs reveal the approximate area. The map shades slopes and shows spot elevations and 25 m contours with labelled 100 m index lines and optional 5 m detail derived from terrain estimates, independent of the activity's altitude. The synthetic demo uses Greenwich Park as an example area. The default abstract grid is decorative. See https://registry.opendata.aws/terrain-tiles/ for data sources and attribution.
