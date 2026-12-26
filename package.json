@@ -1,0 +1,23 @@
+{
+  "name": "windy-runs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server.ts",
+    "preview": "node --env-file-if-exists=.env --use-env-proxy --use-system-ca server.ts --cloud",
+    "test": "node --test test.ts",
+    "build": "tsc --noEmit --target es2023 --module nodenext --allowImportingTsExtensions --strict *.ts --skipLibCheck replay/*.ts && npm run bundle",
+    "bundle": "esbuild replay/client.ts --bundle --target=es2022 --minify --outfile=replay.js",
+    "predev": "npm run bundle",
+    "prepreview": "npm run bundle"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "pixi.js": "^8.24.0"
+  }
+}

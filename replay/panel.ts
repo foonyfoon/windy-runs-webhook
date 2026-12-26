@@ -1,0 +1,19 @@
+import type { Fix } from "./route.ts";
+export function panel(route?: Fix[]) {
+  if (route && route.length < 2)
+    return "<p>Replay requires at least two GPS timestamps.</p>";
+  const auto = route?.some((p) => p.w);
+  return `<div id="replay"><template id="track">${JSON.stringify(route ?? null).replaceAll("<", "\\u003c")}</template>
+ <div id="map"><div class="runner"></div><canvas width="220" height="220" id="overview" aria-label="North-up route overview"></canvas>
+ <div class="hud"><small id="ahead">Loading map…</small><b id="head"></b><small id="side"></small><b id="cross"></b></div>
+ <div class="mapfoot"><span id="distance"></span><span id="heading"></span></div></div>
+ <div class="deck">
+ <div class="scrub"><span id="now">00:00</span><input id="seek" aria-label="Replay time" type="range" min="0" value="0" step=".1"><span id="end"></span></div>
+ <div class="buttons"><button id="restart" aria-label="Restart">↺</button><button id="play">Pause</button><select id="rate" aria-label="Playback speed">${[0.5, 1, 2, 5, 10, 20, 40].map((n) => `<option value="${n}" ${n === (route ? 10 : 2) ? "selected" : ""}>${n}×</option>`).join("")}</select></div>
+ <div id="air"></div><details><summary>Wind settings</summary>
+ ${auto ? '<label><input type="checkbox" id="auto" checked> Use Open-Meteo wind</label>' : ""}
+ <label>Speed <output id="speedOut"></output><input type="range" id="speed" min="0" max="90" value="12"></label>
+ <label>From <output id="dirOut"></output><input type="range" id="direction" min="0" max="359" value="0"></label></details>
+ <p>${route ? (auto ? "Midpoint wind · Open-Meteo" : "Weather unavailable · simulated wind") : "400 m oval · 12 km/h runner · simulated wind"}. Arrows show where air travels. Headwind and crosswind exclude running speed. Apparent wind includes it.</p>
+ </div></div><script src="/replay.js" defer></script>`;
+}
