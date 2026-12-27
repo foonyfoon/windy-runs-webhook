@@ -119,7 +119,7 @@ export async function renderer(
   });
   const world = app.stage.addChild(new Container());
   const scale = demo ? 3.5 : 1.8;
-  const relief = mountTerrain(world, host, scale, invalidate);
+  const relief = mountTerrain(world, host, scale, invalidate, route);
   const track = world.addChild(new Graphics());
   document.getElementById("scale")!.style.width = 25 * scale + "px";
   for (const [width, color, alpha] of [

@@ -262,6 +262,8 @@ th {
   margin-top: 7px;
 }
 .mapfoot {
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
   position: absolute;
   bottom: 12px;
   left: 12px;
@@ -454,4 +456,72 @@ th {
 #weatherStrip button:hover,
 #weatherStrip button:focus-visible {
   background: #31606e;
+}
+.shelter {
+  border-block: 1px solid #29434e;
+  padding: 14px 12px;
+  margin: 12px 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.shelter a {
+  font-size: 12px;
+}
+#landStrip {
+  display: flex;
+  gap: 0;
+  margin: 10px 0;
+}
+#landStrip button {
+  padding: 0;
+  min-width: 0;
+  flex: 1 1 0;
+  height: 23px;
+  border-radius: 3px;
+  opacity: 0.6;
+}
+#landStrip button[aria-current],
+#landStrip button:hover {
+  opacity: 1;
+  box-shadow: inset 0 0 0 2px white;
+}
+#landChoice {
+  max-width: 100%;
+  font-size: 14px;
+  padding: 7px;
+}
+#pace {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 6px 0;
+}
+#landStatus:empty {
+  display: none;
+}
+.landEdit {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.landEdit button {
+  background: #244752;
+  color: #e1f6f8;
+  padding: 10px 4px;
+  font-size: 14px;
+}
+.landEdit button:disabled {
+  opacity: 0.5;
+}
+
+.progress b {
+  font-weight: 400;
+}
+#wap {
+  display: block;
+  color: #80ebdb;
+  font-size: 13px;
+  line-height: 1.4;
+}
+#map:has(#wap) #scale {
+  bottom: 72px;
 }

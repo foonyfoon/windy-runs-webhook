@@ -1,3 +1,4 @@
+import { sampleRoute } from "../sampling.ts";
 import { contourStep, indexInterval, levels } from "./contours.ts";
 import { Container, Sprite, Texture } from "pixi.js";
 import { screen, type V } from "./vectors.ts";
@@ -89,6 +90,7 @@ export function mountTerrain(
   host: HTMLElement,
   scale: number,
   invalidate: () => void,
+  route: (V & { t: number })[],
 ) {
   const toggle = document.querySelector<HTMLInputElement>("#terrain")!;
   const status = document.querySelector<HTMLElement>("#terrainStatus")!;
@@ -119,6 +121,15 @@ export function mountTerrain(
     status.textContent = "Terrain outside coverage";
     return () => false;
   }
+  const allowed = new Set(
+    sampleRoute(route, (a, b, f) => {
+      const x = a.x + (b.x - a.x) * f,
+        y = a.y + (b.y - a.y) * f;
+      return Math.floor(origin.x + x / m) + "/" + Math.floor(origin.y - y / m);
+    }),
+  );
+  // Retain small source images when discarding off-screen GPU textures.
+  const images = new Map<string, HTMLImageElement>();
   let needed = new Set<string>();
   function install(key: string, img: HTMLImageElement) {
     const [x, y] = key.split("/").map(Number);
@@ -137,10 +148,21 @@ export function mountTerrain(
     invalidate();
   };
   function load(x: number, y: number, key: string) {
+    const cached = images.get(key);
+    if (cached) {
+      try {
+        install(key, cached);
+      } catch {
+        failed.add(key);
+      }
+      invalidate();
+      return;
+    }
     const img = new Image();
     pending.add(key);
     img.onload = () => {
       pending.delete(key);
+      images.set(key, img);
       if (!needed.has(key)) return;
       try {
         install(key, img);
@@ -157,7 +179,6 @@ export function mountTerrain(
     img.src = "/terrain/" + x + "/" + y + ".png";
   }
   toggle.onchange = () => {
-    failed.clear();
     invalidate();
   };
   return (p: V & { h: V }, w: number, h: number) => {
@@ -207,7 +228,7 @@ export function mountTerrain(
           visible.add(key);
           const tile = loaded.get(key);
           if (!tile) {
-            if (failed.has(key)) missing = true;
+            if (!allowed.has(key) || failed.has(key)) missing = true;
             else {
               waiting = true;
               if (!pending.has(key)) load(x, y, key);
@@ -276,6 +297,6 @@ export function mountTerrain(
           ? "Loading terrain…"
           : `Contours ${interval()} m · labels 100 m`;
     if (status.textContent !== message) status.textContent = message;
-    return toggle.checked && loaded.size > 0;
+    return toggle.checked && !missing && !waiting && loaded.size > 0;
   };
 }

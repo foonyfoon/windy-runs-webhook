@@ -72,6 +72,17 @@ test("private OAuth, run selection, wind and logout", async (t) => {
   const seen: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     seen.push(url);
+    if (url.includes("overpass-api.de")) {
+      assert.equal(init.method, "POST");
+      assert.ok(!String(init.body).includes("mock-token"));
+      return Response.json({
+        elements: [
+          { type: "area", tags: { leisure: "park" } },
+          { type: "count" },
+          { type: "count" },
+        ],
+      });
+    }
     if (url.endsWith("/token")) {
       assert.match(String(init.body), /client_secret=mock-secret/);
       return Response.json({
@@ -125,8 +136,19 @@ test("private OAuth, run selection, wind and logout", async (t) => {
   assert.ok(!html.includes("mock-token"));
   const report = await (await call("/runs/1", session)).text();
   assert.match(report, /2 of 2 timestamps/);
+  assert.match(report, /id="wap"/);
   assert.match(report, /15.0/);
   assert.match(seen.at(-1)!, /latitude=51.12&/);
+  assert.ok(!seen.some((url) => url.includes("overpass")));
+  assert.equal((await call("/runs/2?land=1", session, "lookup")).status, 409);
+  for (let i = 0; i < 2; i++) {
+    const response = await call("/runs/1?land=1", session, "lookup");
+    assert.deepEqual(await response.json(), [
+      { t: 0, kind: "park" },
+      { t: 450, kind: "unknown" },
+    ]);
+  }
+  assert.equal(seen.filter((url) => url.includes("overpass")).length, 1);
   assert.ok(html.includes('href="/?page=2"'));
   const older = await (await call("/?page=2", session)).text();
   assert.match(older, /· HIKE/);
@@ -136,6 +158,8 @@ test("private OAuth, run selection, wind and logout", async (t) => {
   assert.ok(!older.includes('rel="next"'));
   const detail = await (await call("/runs/11", session)).text();
   assert.match(detail, /id="replay"/);
+  assert.doesNotMatch(detail, /id="pace"/);
+  assert.doesNotMatch(detail, /id="wap"/);
   assert.ok(detail.includes('href="/?page=2"'));
   assert.equal((await call("/?page=999999", session)).status, 303);
   assert.equal(await (await call("/", session)).text(), html);
@@ -173,19 +197,19 @@ test("keep actual weather timestamps around a partial interval", async (t) => {
 import { checkpoints, compare } from "./route-weather.ts";
 test("4km comparison batches 5 points, keeps shared cells and uses hour ending at or after passage", async (t) => {
   const ps = [
-    { lat: 51, lon: 0, d: 0, t: 2400 },
+    { lat: 51, lon: 0, d: 0, t: 2800 },
     { lat: 51, lon: 0.04, d: 4000, t: 4000 },
   ];
   assert.deepEqual(
     checkpoints(ps).map((p) => p.t),
-    [2400, 2800, 3200, 3600, 4000],
+    [2800, 3100, 3400, 3700, 4000],
   );
   assert.equal(
     checkpoints([
       { lat: 51, lon: 0, t: 0 },
       { lat: 51.036, lon: 0, t: 100 },
     ]).length,
-    5,
+    1,
   );
   const fetcher = t.mock.method(globalThis, "fetch", async (url: string) => {
     assert.equal(
@@ -215,7 +239,7 @@ test("4km comparison batches 5 points, keeps shared cells and uses hour ending a
   );
   assert.deepEqual(
     rows.map((r) => r.rain),
-    [1, 1, 1, 1, 3],
+    [1, 1, 1, 3, 3],
   );
   assert.equal(fetcher.mock.callCount(), 1);
 });
@@ -420,4 +444,137 @@ test("weather overlays use nearest readings and merge adjacent icons", () => {
   assert.ok(rows[0].level < rows[1].level);
   assert.equal(weatherKind(null), null);
   assert.equal(weatherKind(3), null);
+});
+
+import { sampleTimes } from "./sampling.ts";
+test("elapsed sampling includes endpoints without short final gaps", () => {
+  assert.deepEqual(sampleTimes(10, 10), [10]);
+  assert.deepEqual(sampleTimes(0, 299), [149]);
+  assert.deepEqual(sampleTimes(0, 300), [0, 300]);
+  assert.deepEqual(sampleTimes(0, 1560), [0, 312, 624, 936, 1248, 1560]);
+  for (const duration of [
+    301, 599, 600, 1501, 299699, 299700, 300000, 900000,
+  ]) {
+    const ts = sampleTimes(17, 17 + duration);
+    assert.equal(ts.length, Math.min(1000, 1 + Math.floor(duration / 300)));
+    assert.equal(ts[0], 17);
+    assert.equal(ts.at(-1), 17 + duration);
+    assert.ok(ts.every((t, i) => !i || t - ts[i - 1] >= 300));
+  }
+});
+test("weather reuses rounded locations during pauses and batches long routes", async (t) => {
+  const sizes: number[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const lons = new URL(url).searchParams.get("longitude")!.split(",");
+    sizes.push(lons.length);
+    const grids = lons.map((lon) => ({
+      latitude: 51,
+      longitude: Number(lon),
+      hourly: {
+        time: [0, 3600],
+        wind_speed_10m: [10, 10],
+        wind_direction_10m: [90, 90],
+      },
+    }));
+    return Response.json(grids.length === 1 ? grids[0] : grids);
+  });
+  const rows = await compare([
+    { lat: 51, lon: 0, t: 0, d: 0 },
+    { lat: 51, lon: 0, t: 600, d: 0 },
+    { lat: 51, lon: 0.5, t: 15600, d: 50000 },
+  ]);
+  assert.deepEqual(sizes, [50, 1]);
+  assert.deepEqual(
+    rows.slice(0, 4).map((r) => r.d),
+    [0, 0, 0, 1000],
+  );
+  assert.equal(rows.at(-1)!.cell, 51);
+});
+
+import { classify, landscapes } from "./landscape.ts";
+import { calmPace, factor, terrainSections } from "./replay/shelter.ts";
+test("classify mapped features and preserve uncertainty", () => {
+  assert.equal(classify([]), "unknown");
+  assert.equal(classify([{ natural: "wood" }, { leisure: "park" }]), "forest");
+  assert.equal(classify([{ natural: "coastline" }]), "water");
+  assert.equal(classify([{ waterway: "river" }]), "water");
+  assert.equal(classify([{ landuse: "residential" }]), "suburban");
+  assert.equal(classify(Array(12).fill({ building: "yes" })), "city");
+  assert.equal(classify([{ landuse: "grass" }]), "open");
+  assert.deepEqual(
+    terrainSections(
+      [
+        { kind: "forest", t: 0 },
+        { kind: "forest", t: 300 },
+        { kind: "park", t: 600 },
+      ],
+      600,
+    ),
+    [
+      { kind: "forest", start: 0, end: 450 },
+      { kind: "park", start: 450, end: 600 },
+    ],
+  );
+});
+test("height correction and calm equivalent include crosswind and still-air drag", () => {
+  assert.equal(factor("unknown"), null);
+  assert.equal(factor("city")!.toFixed(2), "0.47");
+  assert.equal(factor("suburban")!.toFixed(2), "0.57");
+  assert.equal(factor("park")!.toFixed(2), "0.74");
+  assert.equal(calmPace(0, 10, 0), null);
+  assert.equal(calmPace(12, NaN, 0), null);
+  assert.equal(Math.round(calmPace(12, 0, 0)!), 300);
+  assert.ok(calmPace(12, 12, 0)! < calmPace(12, 0, 12)!);
+  assert.ok(calmPace(12, 0, 12)! < 300);
+  assert.equal(calmPace(12, 0, -12), calmPace(12, 0, 12));
+  assert.ok(calmPace(12, -12, 0)! > 300);
+});
+test("landscape batches reuse stops, preserve order and stop on rate limit", async (t) => {
+  let count = 0;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string, init: RequestInit) => {
+      count++;
+      if (count > 1) return new Response(null, { status: 429 });
+      const n = (String(init.body).match(/is_in/g) ?? []).length;
+      assert.equal(n, 25);
+      return Response.json({
+        elements: Array.from({ length: n }, (_, i) => [
+          { type: "area", tags: { leisure: i ? "park" : "" } },
+          { type: "count" },
+        ]).flat(),
+      });
+    },
+  );
+  const points = Array.from({ length: 60 }, (_, i) => ({
+    lat: 51,
+    lon: Math.max(0, i - 1) / 100,
+    t: 500 + i * 300,
+  }));
+  const stops = await landscapes(points);
+  assert.equal(count, 2);
+  assert.equal(stops.length, 60);
+  assert.deepEqual(stops[1], { t: 300, kind: "unknown" });
+  assert.equal(stops[25].kind, "park");
+  assert.equal(stops[26].kind, "unavailable");
+});
+
+test("an urban out-and-back retains waterfront and park sections despite nearby blocks", () => {
+  const blocks = Array(15).fill({ building: "apartments" });
+  const bank = [...blocks, { natural: "water", water: "river" }];
+  const park = [...bank, { leisure: "park" }];
+  const stops = [blocks, bank, park, bank, blocks].map((tags, i) => ({
+    t: i * 300,
+    kind: classify(tags),
+  }));
+  assert.deepEqual(
+    terrainSections(stops, 1200).map((s) => s.kind),
+    ["city", "water", "park", "water", "city"],
+  );
+  assert.equal(classify([...blocks, { waterway: "canal" }]), "water");
+  assert.equal(
+    classify([...blocks, { natural: "water", water: "pond" }]),
+    "city",
+  );
 });

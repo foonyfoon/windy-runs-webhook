@@ -1,3 +1,6 @@
+import { landscapes } from "./landscape.ts";
+import { isHike } from "./data.ts";
+import { sampleTimes } from "./sampling.ts";
 import { sections } from "./replay/weather.ts";
 import { localRoute } from "./replay/route.ts";
 import { panel } from "./replay/panel.ts";
@@ -22,6 +25,11 @@ type Session = {
   secret?: string;
   token?: string;
   activities?: RunHistory;
+  lastAnalysis?: {
+    path: string;
+    land?: ReturnType<typeof landscapes>;
+    result: Awaited<ReturnType<typeof analyse>>;
+  };
 };
 const sessions = new Map<string, Session>();
 setInterval(() => {
@@ -35,7 +43,7 @@ export const server = createServer(async (req, res) => {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'self' https://www.strava.com https://strava.com",
+    "default-src 'none'; connect-src 'self'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'self' https://www.strava.com https://strava.com",
   );
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   const show = (html: string) => res.end(page(html));
@@ -99,6 +107,16 @@ export const server = createServer(async (req, res) => {
         throw new Failure("Set up your own Strava application first.");
       if (req.headers.origin !== origin)
         throw new Failure("Please start from the dashboard.");
+      if (q.has("land")) {
+        const analysis = s?.lastAnalysis;
+        if (!s?.token || !analysis || analysis.path !== path)
+          return void res.writeHead(409).end();
+        const pending = (analysis.land ??= landscapes(analysis.result.points));
+        const stops = await pending;
+        if (stops.every((p) => p.kind === "unavailable")) delete analysis.land;
+        res.setHeader("Content-Type", "application/json");
+        return void res.end(JSON.stringify(stops));
+      }
       if (path === "/check") {
         const probe = random();
         res.setHeader(
@@ -218,12 +236,26 @@ export const server = createServer(async (req, res) => {
       return void show(list(result.items, page, result.older));
     }
     const selection = history.find(path);
-    if (!selection) throw new Failure("Select a run or hike from the dashboard.");
+    if (!selection)
+      throw new Failure("Select a run or hike from the dashboard.");
     const { run, page: runPage } = selection;
-    const { points, wind } = await analyse(run, s.token);
+    const result =
+      q.has("compare") && s.lastAnalysis?.path === path
+        ? s.lastAnalysis.result
+        : await analyse(run, s.token);
+    if (s.lastAnalysis?.result !== result) s.lastAnalysis = { path, result };
+    const { points, wind } = result;
+    const times = sampleTimes(points[0].t, points.at(-1)!.t);
+    const plan =
+      times.length === 1
+        ? "1 midpoint"
+        : times.length +
+          " checkpoints about every " +
+          ((times.at(-1)! - times[0]) / (times.length - 1) / 60).toFixed(1) +
+          " min";
     const extra = q.has("compare")
       ? await comparisonPanel(points)
-      : `<a class="run" href="?compare=1">Compare weather by kilometre →</a><p>Sends approximate start, finish and route checkpoints (3 decimal places) with dates to Open-Meteo for UKV estimates.</p>`;
+      : `<a class="run" href="?compare=1">Compare weather along route →</a><p>${plan}. Sends these locations rounded to 3 decimal places with dates to Open-Meteo for UKV estimates.</p>`;
     show(
       report(
         run.name,
@@ -239,6 +271,8 @@ export const server = createServer(async (req, res) => {
             points.at(-1)!.t - points[0].t,
             wind?.minutes ?? 60,
           ),
+          isHike(run),
+          plan,
         ) + extra,
         runPage,
       ),

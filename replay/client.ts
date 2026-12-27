@@ -1,3 +1,4 @@
+import { shelterControls } from "./land-ui.ts";
 import { weatherLayer } from "./effects.ts";
 import { profile } from "./profile.ts";
 import { oval, pose, type Fix } from "./route.ts";
@@ -85,6 +86,15 @@ async function main() {
     drift.x = drift.y = 0;
     dirty = true;
   }
+  const shelter = shelterControls(
+    total,
+    !data,
+    (at) => {
+      playing = false;
+      reset(at);
+    },
+    () => (dirty = true),
+  );
   const effects = weatherLayer(total, !data, reset, () => (dirty = true));
   el("restart").onclick = () => {
     reset(0);
@@ -122,12 +132,13 @@ async function main() {
       const p = pose(route, t, !data);
       display("altitude", p.alt == null ? "—" : Math.round(p.alt) + " m");
       const met = auto?.checked;
-      const w = met ? p.w : from(+speed.value, +dir.value);
-      chart(t, p.alt, met ? undefined : w!);
+      const raw = met ? p.w : from(+speed.value, +dir.value);
+      const w = shelter(t, raw, p.h, p.speed);
+      chart(t, p.alt, met ? undefined : raw!);
       const v = w ?? { x: 0, y: 0 };
       const deg = bearing({ x: -v.x, y: -v.y });
-      if (met && w) {
-        speed.value = String(Math.round(length(w)));
+      if (met && raw) {
+        speed.value = String(Math.round(length(raw)));
         dir.value = String(deg);
       }
       speed.disabled = dir.disabled = !!met;

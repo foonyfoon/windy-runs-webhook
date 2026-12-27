@@ -1,7 +1,9 @@
+import { sampleRoute } from "./sampling.ts";
 import { match, request } from "./data.ts";
 import { condition } from "./conditions.ts";
 type Point = { lat: number; lon: number; t: number; d?: number };
 export function checkpoints(points: Point[]) {
+  if (!points.length) return [];
   const first = points[0],
     last = points.at(-1)!;
   const distances = [0];
@@ -23,19 +25,15 @@ export function checkpoints(points: Point[]) {
       (p, i) => Number.isFinite(p.d) && (!i || p.d! >= points[i - 1].d!),
     ) && last.d! > first.d!;
   const ds = useStream ? points.map((p) => p.d! - first.d!) : distances;
-  const total = ds.at(-1)!;
-  const out = [{ ...first, d: 0 }];
-  const step = 1000 * Math.max(1, Math.ceil(total / 20000));
-  let i = 1;
-  for (let d = step; d < total - 50; d += step) {
-    while (ds[i] < d) i++;
-    const f = (d - ds[i - 1]) / (ds[i] - ds[i - 1]);
-    const mix = (k: "lat" | "lon" | "t") =>
-      points[i - 1][k] * (1 - f) + points[i][k] * f;
-    out.push({ lat: mix("lat"), lon: mix("lon"), t: Math.round(mix("t")), d });
-  }
-  if (points.length > 1) out.push({ ...last, d: total });
-  return out;
+  return sampleRoute(
+    points.map((p, i) => ({ ...p, d: ds[i] })),
+    (a, b, f, t) => ({
+      t,
+      lat: a.lat + (b.lat - a.lat) * f,
+      lon: a.lon + (b.lon - a.lon) * f,
+      d: a.d + (b.d - a.d) * f,
+    }),
+  );
 }
 type Grid = {
   latitude: number;
@@ -47,27 +45,42 @@ type Grid = {
 };
 export async function compare(points: Point[]) {
   const stops = checkpoints(points);
-  const date = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
-  const params = new URLSearchParams({
-    latitude: stops.map((p) => p.lat.toFixed(3)).join(","),
-    longitude: stops.map((p) => p.lon.toFixed(3)).join(","),
-    elevation: stops.map(() => "nan").join(","),
-    cell_selection: "nearest",
-    start_date: date(stops[0].t),
-    end_date: date(stops.at(-1)!.t + 3600),
-    models: "ukmo_uk_deterministic_2km",
-    timezone: "UTC",
-    timeformat: "unixtime",
-    hourly:
-      "wind_speed_10m,wind_direction_10m,wind_gusts_10m,rain,weather_code,is_day",
-  });
-  const data = await request(
-    "https://historical-forecast-api.open-meteo.com/v1/forecast?" + params,
-  );
-  const grids: Grid[] = Array.isArray(data) ? data : [data];
+  const keyOf = (p: Point) => p.lat.toFixed(3) + "," + p.lon.toFixed(3);
+  const unique = new Map<string, Point>();
+  for (const p of stops) unique.set(keyOf(p), p);
+  const locations = [...unique.values()];
+  const lookup = new Map<string, Grid>();
+  // Bound URL length and avoid a burst of parallel requests.
+  for (let offset = 0; offset < locations.length; offset += 50) {
+    const batch = locations.slice(offset, offset + 50);
+    const keys = new Set(batch.map(keyOf));
+    const visits = stops.filter((p) => keys.has(keyOf(p)));
+    const date = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+    const params = new URLSearchParams({
+      latitude: batch.map((p) => p.lat.toFixed(3)).join(","),
+      longitude: batch.map((p) => p.lon.toFixed(3)).join(","),
+      elevation: batch.map(() => "nan").join(","),
+      cell_selection: "nearest",
+      start_date: date(visits[0].t),
+      end_date: date(visits.at(-1)!.t + 3600),
+      models: "ukmo_uk_deterministic_2km",
+      timezone: "UTC",
+      timeformat: "unixtime",
+      hourly:
+        "wind_speed_10m,wind_direction_10m,wind_gusts_10m,rain,weather_code,is_day",
+    });
+    const data = await request(
+      "https://historical-forecast-api.open-meteo.com/v1/forecast?" + params,
+    );
+    const grids: Grid[] = Array.isArray(data) ? data : [data];
+    if (grids.length !== batch.length)
+      throw Error("Incomplete weather response");
+    batch.forEach((p, i) => lookup.set(keyOf(p), grids[i]));
+  }
   const cells = new Set<string>();
-  return stops.map(({ t, d }, i) => {
-    const g = grids[i];
+  return stops.map((p) => {
+    const { t, d } = p;
+    const g = lookup.get(keyOf(p));
     if (
       !g?.hourly ||
       !Number.isFinite(g.latitude) ||
@@ -102,13 +115,13 @@ export async function comparisonPanel(points: Point[]) {
     return (
       title +
       `<small>UK MET OFFICE UKV · 2 KM · HOURLY</small>
- <p>${rows.length} checkpoints across ${count} grid ${count === 1 ? "cell" : "cells"}. Repeated cell numbers indicate the same model location.</p>
+ <p>${rows.length} checkpoint${rows.length === 1 ? "" : "s"} across ${count} grid ${count === 1 ? "cell" : "cells"}. Repeated cell numbers indicate the same model location.</p>
  ${rows
    .map(
      (
        { t, d, cell, end, rain, gust, wind, label },
        i,
-     ) => `<article class="stop"><small>${i === 0 ? "START" : i === rows.length - 1 ? "FINISH · " + (d / 1000).toFixed(2) + " KM" : d / 1000 + " KM"} · ${stamp(t)} UTC · CELL ${cell}</small>
+     ) => `<article class="stop"><small>${rows.length === 1 ? "MIDPOINT" : i === 0 ? "START" : i === rows.length - 1 ? "FINISH · " + (d / 1000).toFixed(2) + " KM" : (d / 1000).toFixed(2) + " KM"} · ${stamp(t)} UTC · CELL ${cell}</small>
  <h3>${num(rain)} mm rain · ${label}</h3>
  <div>${stamp(end - 3600)}–${stamp(end)} UTC · Gust ${num(gust)} km/h</div>
  <div>Wind at checkpoint · ${wind ? wind.speed.toFixed(1) + " km/h" + (wind.from === null ? "" : " from " + wind.from + "°") : "Unavailable"}</div></article>`,
